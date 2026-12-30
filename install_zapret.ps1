@@ -173,8 +173,31 @@ function Remove-WinDivert {
         if (Get-Service -Name $name -ErrorAction SilentlyContinue) {
             & sc.exe stop $name | Out-Null
             & sc.exe delete $name | Out-Null
+            # The driver unloads in the background. winws cannot start until it is gone.
+            for ($i = 0; $i -lt 20 -and (Get-Service -Name $name -ErrorAction SilentlyContinue); $i++) {
+                Start-Sleep -Milliseconds 500
+            }
         }
     }
+}
+
+# Start a service and make sure it stays up. Retries, because the driver may still be unloading.
+function Restart-ZapretService([string]$name) {
+    $lastError = 'the service stopped right after starting'
+    for ($try = 1; $try -le 5; $try++) {
+        try {
+            Start-Service -Name $name
+            Start-Sleep -Seconds 2
+            if ((Get-Service -Name $name).Status -eq 'Running') {
+                Write-Ok "Service $name restarted."
+                return
+            }
+        } catch {
+            $lastError = $_.Exception.Message
+        }
+        Start-Sleep -Seconds 2
+    }
+    Write-Warn "Service $name could not be restarted: $lastError"
 }
 
 # ---------------------------------------------------------------- download bundle
@@ -263,14 +286,7 @@ function Install-Bundle {
             Write-Ok "zapret-win-bundle installed to $InstallDir"
         } finally {
             # Also runs when the update failed, so a working service is not left stopped.
-            foreach ($name in $wasRunning) {
-                try {
-                    Start-Service -Name $name
-                    Write-Ok "Service $name restarted."
-                } catch {
-                    Write-Warn "Service $name could not be restarted: $($_.Exception.Message)"
-                }
-            }
+            foreach ($name in $wasRunning) { Restart-ZapretService $name }
         }
     } finally {
         Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
