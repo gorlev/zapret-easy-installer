@@ -67,6 +67,7 @@ if (-not (Test-Admin) -or -not $PSCommandPath) {
     }
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$scriptPath`"", '-InstallDir', "`"$InstallDir`"")
     if ($Flavor) { $argList += @('-Flavor', $Flavor) }
+    if ($SkipDownload) { $argList += '-SkipDownload' }
     try {
         Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList
     } catch {
@@ -140,6 +141,7 @@ $WinwsDir     = Join-Path $InstallDir 'zapret-winws'
 $ExePath      = Join-Path $WinwsDir $ExeName
 $StrategyFile = Join-Path $InstallDir "strategy-$Project.txt"
 $BlockcheckPath = Join-Path $InstallDir "blockcheck\$BlockcheckCmd"
+$ManifestFile = Join-Path $InstallDir 'BUNDLE_FILES.txt'   # files we installed, so an update removes only those
 
 Write-Info "Selected: $Project, install folder: $InstallDir"
 
@@ -176,7 +178,50 @@ function Remove-WinDivert {
 }
 
 # ---------------------------------------------------------------- download bundle
+# Never write into a folder that holds something other than zapret.
+function Assert-SafeInstallDir {
+    if (-not (Test-Path -LiteralPath $InstallDir)) { return }
+    if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) { throw "$InstallDir is not a folder." }
+    foreach ($exe in @('winws.exe', 'winws2.exe')) {
+        if (Test-Path -LiteralPath (Join-Path $WinwsDir $exe)) { return }
+    }
+    if (Test-Path -LiteralPath $ManifestFile) { return }   # an earlier install was interrupted
+    $other = @(Get-ChildItem -LiteralPath $InstallDir -Force | Where-Object { $_.Name -notlike 'strategy-*.txt' })
+    if ($other.Count -gt 0) {
+        throw "$InstallDir is not empty and does not contain zapret. Nothing was changed. Choose an empty or new folder with -InstallDir."
+    }
+}
+
+# Copy the extracted bundle over the installation. Files the user added and the host lists in
+# zapret-winws\files are kept. Files of the previous bundle that no longer exist are removed.
+function Copy-Bundle([string]$source) {
+    $source = (Get-Item -LiteralPath $source).FullName.TrimEnd('\')
+    # GetFiles keeps the $source prefix as given, even if %TEMP% is a short (8.3) path.
+    $newFiles = @([IO.Directory]::GetFiles($source, '*', 'AllDirectories') | ForEach-Object { $_.Substring($source.Length + 1) })
+
+    if (Test-Path -LiteralPath $ManifestFile) {
+        foreach ($file in (Get-Content -LiteralPath $ManifestFile)) {
+            if (-not $file -or $file -match '\.\.' -or [IO.Path]::IsPathRooted($file)) { continue }
+            if ($newFiles -contains $file -or $file -like 'zapret-winws\files\*.txt') { continue }
+            $old = Join-Path $InstallDir $file
+            if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+        }
+    }
+
+    # Written before copying, so an interrupted first install is recognised on the next run.
+    Set-Content -LiteralPath $ManifestFile -Value $newFiles -Encoding UTF8
+
+    foreach ($file in $newFiles) {
+        $target = Join-Path $InstallDir $file
+        if ($file -like 'zapret-winws\files\*.txt' -and (Test-Path -LiteralPath $target)) { continue }
+        $parent = Split-Path -Path $target -Parent
+        if (-not (Test-Path -LiteralPath $parent)) { [IO.Directory]::CreateDirectory($parent) | Out-Null }
+        Copy-Item -LiteralPath (Join-Path $source $file) -Destination $target -Force
+    }
+}
+
 function Install-Bundle {
+    Assert-SafeInstallDir
     $commitSha = $null
     try {
         $commit = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$BundleRepo/commits/$BundleBranch"
@@ -201,18 +246,32 @@ function Install-Bundle {
             throw 'Unexpected archive layout (zapret-winws folder not found).'
         }
 
-        Stop-Zapret
-        Remove-WinDivert   # unload the driver so WinDivert64.sys can be replaced
-        if (Test-Path $InstallDir) {
-            Write-Info "Updating existing installation in $InstallDir (strategy files are kept)..."
-            Get-ChildItem -Path $InstallDir -Force | Where-Object { $_.Name -notlike 'strategy-*.txt' } |
-                Remove-Item -Recurse -Force -ErrorAction Stop
-        } else {
-            New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+        $wasRunning = @($AllServiceNames | Where-Object {
+            $svc = Get-Service -Name $_ -ErrorAction SilentlyContinue
+            $svc -and $svc.Status -eq 'Running'
+        })
+        try {
+            Stop-Zapret
+            Remove-WinDivert   # unload the driver so WinDivert64.sys can be replaced
+            if (Test-Path -LiteralPath $InstallDir) {
+                Write-Info "Installing into $InstallDir (strategy files, host lists and your own files are kept)..."
+            } else {
+                New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+            }
+            Copy-Bundle $root.FullName
+            if ($commitSha) { Set-Content -Path (Join-Path $InstallDir 'BUNDLE_COMMIT.txt') -Value $commitSha -Encoding ASCII }
+            Write-Ok "zapret-win-bundle installed to $InstallDir"
+        } finally {
+            # Also runs when the update failed, so a working service is not left stopped.
+            foreach ($name in $wasRunning) {
+                try {
+                    Start-Service -Name $name
+                    Write-Ok "Service $name restarted."
+                } catch {
+                    Write-Warn "Service $name could not be restarted: $($_.Exception.Message)"
+                }
+            }
         }
-        Copy-Item -Path (Join-Path $root.FullName '*') -Destination $InstallDir -Recurse -Force
-        if ($commitSha) { Set-Content -Path (Join-Path $InstallDir 'BUNDLE_COMMIT.txt') -Value $commitSha -Encoding ASCII }
-        Write-Ok "zapret-win-bundle installed to $InstallDir"
     } finally {
         Remove-Item -Path $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }

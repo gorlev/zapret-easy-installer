@@ -95,9 +95,9 @@ The installer asks which one you want. Both are developed by the same author and
 
 1. Gets root privileges through `sudo` (on OpenWrt you are already root).
 2. Detects the platform and asks for **zapret** or **zapret2**.
-3. Finds the latest release on GitHub. If the API is rate-limited, it falls back to the release redirect.
+3. Finds the latest release on GitHub. If the API is rate-limited, it reads the tag from the release page instead.
 4. Downloads the right package into a fresh temporary directory using `curl` or `wget`.
-5. **Verifies every bundled binary** against the release's official `sha256sum.txt` and stops on any mismatch.
+5. **Verifies every bundled binary** against the release's official `sha256sum.txt` and stops on any mismatch, or if the checksums can't be downloaded.
 6. Runs `install_bin.sh` to select the binaries for your CPU architecture.
 7. Optionally runs **blockcheck** to find a strategy that works with your ISP.
 8. Starts the official interactive **`install_easy.sh`**, which copies zapret to `/opt/zapret` (or `/opt/zapret2`), sets up the firewall and the autostart service.
@@ -121,7 +121,7 @@ The installer asks which one you want. Both are developed by the same author and
   7) Uninstall everything
 ```
 
-Run the installer again at any time to update the bundle or get back to this menu. Your strategy files are kept.
+Run the installer again at any time to update the bundle or get back to this menu. Your strategy files, the host lists in `zapret-winws\files` and any files you added are kept, and a running service is restarted after the update.
 
 ## After installation
 
@@ -167,7 +167,7 @@ ZAPRET_FLAVOR=2 ZAPRET_BLOCKCHECK=0 sh -c "$(curl -fsSL https://raw.githubuserco
 | Parameter | Environment variable | Description |
 |---|---|---|
 | `-Flavor 1\|2` | `ZAPRET_FLAVOR` | `1` = zapret (`winws`), `2` = zapret2 (`winws2`) |
-| `-InstallDir <path>` | `ZAPRET_DIR` | Install folder, default `C:\zapret`. Avoid paths with spaces. |
+| `-InstallDir <path>` | `ZAPRET_DIR` | Install folder, default `C:\zapret`. Must be new, empty or an existing zapret folder. Avoid paths with spaces. |
 | `-SkipDownload` | | Use the existing installation and go straight to the menu. |
 
 ## Uninstalling

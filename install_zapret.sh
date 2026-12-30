@@ -292,12 +292,12 @@ if [ -z "$VERSION" ]; then
     _json="$(fetch "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null)"
     VERSION="$(printf '%s\n' "$_json" | grep '"tag_name"' | head -n1 | sed -E 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')"
 
-    if [ -z "$VERSION" ] && command -v curl >/dev/null 2>&1; then
-        # API unavailable or rate limited: follow the /releases/latest redirect instead.
-        _url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null)"
-        case "$_url" in
-            */releases/tag/*) VERSION="${_url##*/}" ;;
-        esac
+    if [ -z "$VERSION" ]; then
+        # API unavailable or rate limited: /releases/latest redirects to the release page, read the tag from it.
+        # Parsing the page works with curl and every wget variant (GNU, BusyBox, uclient-fetch).
+        VERSION="$(fetch "https://github.com/$REPO/releases/latest" 2>/dev/null \
+            | grep -o "/$REPO/releases/tag/[A-Za-z0-9._-]*" | head -n1)"
+        VERSION="${VERSION##*/}"
     fi
     [ -n "$VERSION" ] || die "Could not determine the latest release. Check your connection or pass --version TAG."
 fi
@@ -335,12 +335,8 @@ cd "$WORK_DIR" || die "Could not enter $WORK_DIR"
 info "Downloading $ASSET..."
 download "$BASE_URL/$ASSET" "$ASSET" || die "Download failed: $BASE_URL/$ASSET"
 
-HAVE_SUMS=0
-if download "$BASE_URL/sha256sum.txt" sha256sum.txt 2>/dev/null; then
-    HAVE_SUMS=1
-else
-    warn "sha256sum.txt is not available for this release. Binaries cannot be verified."
-fi
+download "$BASE_URL/sha256sum.txt" sha256sum.txt 2>/dev/null \
+    || die "Could not download sha256sum.txt for $VERSION, so the binaries cannot be verified. Aborting."
 
 ########################################
 # 7) Extract
@@ -366,37 +362,33 @@ sha256_of() {
     fi
 }
 
-if [ "$HAVE_SUMS" = "1" ]; then
-    if [ -z "$(sha256_of sha256sum.txt)" ]; then
-        warn "No SHA-256 tool (sha256sum, shasum or openssl) found. Skipping verification."
-    else
-        info "Verifying binaries against sha256sum.txt..."
-        _checked=0; _failed=0
-        while read -r _hash _path; do
-            [ -n "$_hash" ] && [ -n "$_path" ] || continue
-            _path="${_path#\*}"
-            case "$_path" in
-                "$PROJECT-$VERSION"/*) ;;
-                *) continue ;;
-            esac
-            [ -f "$_path" ] || continue   # the OpenWrt package ships only a subset
-            if [ "$(sha256_of "$_path")" = "$_hash" ]; then
-                _checked=$((_checked + 1))
-            else
-                warn "Checksum mismatch: $_path"
-                _failed=$((_failed + 1))
-            fi
-        done < sha256sum.txt
+[ -n "$(sha256_of sha256sum.txt)" ] \
+    || die "No SHA-256 tool (sha256sum, shasum or openssl) found, so the binaries cannot be verified. Aborting."
 
-        if [ "$_failed" -gt 0 ]; then
-            die "$_failed binaries failed verification. The download may be corrupted or tampered with. Aborting."
-        elif [ "$_checked" -eq 0 ]; then
-            warn "No binaries could be matched against sha256sum.txt."
-        else
-            ok "$_checked binaries verified."
-        fi
+info "Verifying binaries against sha256sum.txt..."
+_checked=0; _failed=0
+while read -r _hash _path; do
+    [ -n "$_hash" ] && [ -n "$_path" ] || continue
+    _path="${_path#\*}"
+    case "$_path" in
+        "$PROJECT-$VERSION"/*) ;;
+        *) continue ;;
+    esac
+    [ -f "$_path" ] || continue   # the OpenWrt package ships only a subset
+    if [ "$(sha256_of "$_path")" = "$_hash" ]; then
+        _checked=$((_checked + 1))
+    else
+        warn "Checksum mismatch: $_path"
+        _failed=$((_failed + 1))
     fi
+done < sha256sum.txt
+
+if [ "$_failed" -gt 0 ]; then
+    die "$_failed binaries failed verification. The download may be corrupted or tampered with. Aborting."
+elif [ "$_checked" -eq 0 ]; then
+    die "No binaries could be matched against sha256sum.txt. Aborting."
 fi
+ok "$_checked binaries verified."
 
 ########################################
 # 9) Prepare binaries and (optionally) run blockcheck
