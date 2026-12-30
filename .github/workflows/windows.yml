@@ -1,0 +1,40 @@
+name: Windows
+
+on:
+  push:
+    paths: ['install_zapret.ps1', 'install_zapret.bat', 'tests/windows.ps1', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['install_zapret.ps1', 'install_zapret.bat', 'tests/windows.ps1', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.os }}, flavor ${{ matrix.flavor }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        flavor: ['1', '2']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Lint
+        shell: pwsh
+        run: |
+          $issues = Invoke-ScriptAnalyzer -Path install_zapret.ps1 -Severity Error, ParseError
+          $issues | Format-Table -AutoSize
+          if ($issues) { exit 1 }
+
+      # winws needs wlanapi.dll, which Windows Server only has with this feature.
+      - name: Install wireless networking
+        shell: powershell
+        run: Install-WindowsFeature -Name Wireless-Networking | Format-List
+
+      - name: Install, update and uninstall
+        shell: powershell
+        run: ./tests/windows.ps1 -Flavor ${{ matrix.flavor }}
