@@ -1,0 +1,15 @@
+# Runs a command in a terminal and answers the questions of the zapret installers.
+# Usage: expect unix.exp <flavor> <command> [arguments]
+set timeout 300
+set flavor [lindex $argv 0]
+spawn -noecho {*}[lrange $argv 1 end]
+expect {
+    "Enter choice"                                   { send "$flavor\r"; exp_continue }
+    -re {copy it for you \(default[^?]*\? $}         { send "y\r"; exp_continue }
+    -re {copy this version \(default[^?]*\? $}       { send "y\r"; exp_continue }
+    -re {\(default : [^)]*\) (\(Y/N\) \?|:) $}       { send "\r"; exp_continue }
+    "press enter to continue"                        { send "\r"; exp_continue }
+    timeout                                          { puts "\nTimed out"; exit 124 }
+    eof
+}
+exit [lindex [wait] 3]

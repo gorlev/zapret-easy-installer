@@ -4,6 +4,7 @@
 
 **One-command installer for [zapret](https://github.com/bol-van/zapret) and [zapret2](https://github.com/bol-van/zapret2), the open-source DPI bypass tools by bol-van.**
 
+[![Linux and macOS](https://github.com/gorlev/zapret-easy-installer/actions/workflows/unix.yml/badge.svg)](https://github.com/gorlev/zapret-easy-installer/actions/workflows/unix.yml)
 [![Windows](https://github.com/gorlev/zapret-easy-installer/actions/workflows/windows.yml/badge.svg)](https://github.com/gorlev/zapret-easy-installer/actions/workflows/windows.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20OpenWrt%20%7C%20macOS%20%7C%20Windows-informational)
